@@ -1,0 +1,181 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Railbook – book train tickets</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:wght@500;700&family=Source+Sans+3:wght@400;600&display=swap" rel="stylesheet">
+<style>
+:root{--ink:#14213d;--paper:#f7f5f0;--card:#fff;--line:#d9d4c7;--accent:#0b6e4f;--accent-ink:#fff;--warn:#b3261e;--muted:#5d6577}
+@media (prefers-color-scheme:dark){:root{--ink:#eef0f6;--paper:#10141f;--card:#1a2030;--line:#2e3650;--accent:#4cc9a0;--accent-ink:#06261c;--warn:#ff8a80;--muted:#a3abc0}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--paper);color:var(--ink);font:16px/1.5 "Source Sans 3",system-ui,sans-serif}
+header{padding:28px 20px 8px;max-width:820px;margin:auto}
+h1{font:700 2rem "Bricolage Grotesque",sans-serif;margin:0}
+h2{font:700 1.2rem "Bricolage Grotesque",sans-serif;margin:0 0 12px}
+main{max-width:820px;margin:auto;padding:12px 20px 60px;display:grid;gap:20px}
+section{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:20px}
+.row{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px;align-items:end}
+label{display:grid;gap:4px;font-weight:600;font-size:.9rem}
+input,select{font:inherit;padding:10px;border:1px solid var(--line);border-radius:6px;background:var(--paper);color:var(--ink)}
+button{font:600 1rem inherit;padding:10px 18px;border:0;border-radius:6px;background:var(--accent);color:var(--accent-ink);cursor:pointer}
+button.ghost{background:transparent;color:var(--ink);border:1px solid var(--line)}
+button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
+.train{border-top:1px dashed var(--line);padding:14px 0;display:grid;gap:8px}
+.train:first-of-type{border-top:0}
+.times{font:700 1.3rem "Bricolage Grotesque",sans-serif}
+.classes{display:flex;flex-wrap:wrap;gap:8px}
+.muted{color:var(--muted);font-size:.9rem}
+.err{color:var(--warn);font-weight:600}
+.pax{display:grid;grid-template-columns:2fr 1fr auto;gap:8px;margin-bottom:8px}
+.ticket{border:2px solid var(--ink);border-radius:10px;padding:16px;display:grid;gap:6px}
+.pnr{font:700 1.6rem "Bricolage Grotesque",sans-serif;letter-spacing:.05em}
+.badge{display:inline-block;padding:2px 10px;border-radius:99px;border:1px solid currentColor;font-weight:600;font-size:.85rem}
+[hidden]{display:none!important}
+</style>
+</head>
+<body>
+<header><h1>Railbook</h1><p class="muted">Search trains, book seats, check or cancel with your PNR.</p></header>
+<main>
+  <section aria-labelledby="s1">
+    <h2 id="s1">Find trains</h2>
+    <div class="row">
+      <label>From<select id="from"></select></label>
+      <label>To<select id="to"></select></label>
+      <label>Date<input type="date" id="date"></label>
+      <button id="search">Search trains</button>
+    </div>
+    <p id="searchMsg" class="err" role="alert"></p>
+    <div id="results"></div>
+  </section>
+
+  <section id="bookSec" hidden aria-labelledby="s2">
+    <h2 id="s2">Passenger details</h2>
+    <p id="bookSummary" class="muted"></p>
+    <div id="paxList"></div>
+    <button class="ghost" id="addPax">Add passenger</button>
+    <button id="confirm">Confirm booking</button>
+    <p id="bookMsg" class="err" role="alert"></p>
+  </section>
+
+  <section id="ticketSec" hidden aria-labelledby="s3">
+    <h2 id="s3">Your ticket</h2>
+    <div id="ticket"></div>
+  </section>
+
+  <section aria-labelledby="s4">
+    <h2 id="s4">Check or cancel a booking</h2>
+    <div class="row">
+      <label>PNR<input id="pnrIn" inputmode="numeric" placeholder="10-digit PNR"></label>
+      <button id="lookup">Check booking</button>
+    </div>
+    <p id="lookupMsg" class="err" role="alert"></p>
+    <div id="lookupOut"></div>
+  </section>
+</main>
+
+<script>
+const $ = id => document.getElementById(id);
+const esc = s => String(s).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+let stations = {}, selected = null;
+
+async function api(path, opts) {
+  const r = await fetch(path, opts);
+  const data = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(data.error || "Something went wrong. Try again.");
+  return data;
+}
+
+(async function init() {
+  const list = await api("/api/stations");
+  list.forEach(s => stations[s.code] = s.name);
+  const opts = list.map(s => `<option value="${s.code}">${esc(s.name)}</option>`).join("");
+  $("from").innerHTML = opts; $("to").innerHTML = opts;
+  $("from").value = "NK"; $("to").value = "CSMT";
+  const d = new Date(); d.setDate(d.getDate() + 1);
+  $("date").value = d.toISOString().slice(0, 10);
+  $("date").min = new Date().toISOString().slice(0, 10);
+})();
+
+$("search").onclick = async () => {
+  $("searchMsg").textContent = ""; $("results").innerHTML = ""; $("bookSec").hidden = true;
+  try {
+    const q = new URLSearchParams({ from: $("from").value, to: $("to").value, date: $("date").value });
+    const { date, results } = await api("/api/trains?" + q);
+    if (!results.length) { $("results").innerHTML = '<p class="muted">No trains on this route. Try Nashik Road → Mumbai CSMT or Pune → Mumbai CSMT.</p>'; return; }
+    $("results").innerHTML = results.map(t => `
+      <div class="train">
+        <strong>${esc(t.name)}</strong> <span class="muted">#${t.id}</span>
+        <div class="times">${t.dep} → ${t.arr}</div>
+        <div class="muted">${esc(t.fromName)} to ${esc(t.toName)}</div>
+        <div class="classes">${Object.entries(t.fare).map(([c, f]) => {
+          const left = t.availability[c];
+          return `<button class="ghost" ${left < 1 ? "disabled" : ""} data-t="${t.id}" data-c="${c}" data-f="${f}" data-n="${esc(t.name)}" data-d="${date}">
+            ${c} · ₹${f} · ${left} left</button>`;
+        }).join("")}</div>
+      </div>`).join("");
+    document.querySelectorAll("#results button[data-t]").forEach(b => b.onclick = () => startBooking(b.dataset));
+  } catch (e) { $("searchMsg").textContent = e.message; }
+};
+
+function startBooking(d) {
+  selected = { trainId: d.t, cls: d.c, fare: +d.f, date: d.d, name: d.n };
+  $("paxList").innerHTML = ""; addPax();
+  $("bookMsg").textContent = ""; $("ticketSec").hidden = true;
+  $("bookSummary").textContent = `${selected.name} · ${selected.date} · ${selected.cls} · ₹${selected.fare} per passenger`;
+  $("bookSec").hidden = false; $("bookSec").scrollIntoView({ behavior: "smooth" });
+}
+
+function addPax() {
+  if ($("paxList").children.length >= 6) return;
+  const div = document.createElement("div"); div.className = "pax";
+  div.innerHTML = `<input placeholder="Full name" aria-label="Passenger name"><input type="number" min="1" max="120" placeholder="Age" aria-label="Age"><button class="ghost" type="button" aria-label="Remove passenger">Remove</button>`;
+  div.querySelector("button").onclick = () => { if ($("paxList").children.length > 1) div.remove(); };
+  $("paxList").appendChild(div);
+}
+$("addPax").onclick = addPax;
+
+$("confirm").onclick = async () => {
+  $("bookMsg").textContent = "";
+  const passengers = [...$("paxList").children].map(r => {
+    const [n, a] = r.querySelectorAll("input"); return { name: n.value, age: +a.value };
+  });
+  try {
+    const b = await api("/api/book", { method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ trainId: selected.trainId, date: selected.date, cls: selected.cls, passengers }) });
+    $("bookSec").hidden = true; $("results").innerHTML = "";
+    $("ticket").innerHTML = ticketHtml(b); $("ticketSec").hidden = false;
+    $("ticketSec").scrollIntoView({ behavior: "smooth" });
+  } catch (e) { $("bookMsg").textContent = e.message; }
+};
+
+function ticketHtml(b) {
+  return `<div class="ticket">
+    <div class="muted">PNR</div><div class="pnr">${b.pnr}</div>
+    <div><span class="badge">${b.status}</span></div>
+    <div><strong>${esc(b.trainName)}</strong> (#${b.trainId})</div>
+    <div>${esc(stations[b.from] || b.from)} ${b.dep} → ${esc(stations[b.to] || b.to)} ${b.arr}</div>
+    <div class="muted">${b.date} · Class ${b.cls}</div>
+    <ul>${b.passengers.map(p => `<li>${esc(p.name)}, ${p.age} — seat ${p.seat}</li>`).join("")}</ul>
+    <div><strong>Total: ₹${b.total}</strong></div></div>`;
+}
+
+$("lookup").onclick = async () => {
+  $("lookupMsg").textContent = ""; $("lookupOut").innerHTML = "";
+  try {
+    const b = await api("/api/booking?pnr=" + encodeURIComponent($("pnrIn").value.trim()));
+    $("lookupOut").innerHTML = ticketHtml(b) +
+      (b.status === "CONFIRMED" ? `<p><button class="ghost" id="cancel">Cancel booking</button></p>` : "");
+    const c = $("cancel");
+    if (c) c.onclick = async () => {
+      try {
+        const r = await api("/api/booking?pnr=" + b.pnr, { method: "DELETE" });
+        $("lookupOut").innerHTML = ticketHtml(r);
+      } catch (e) { $("lookupMsg").textContent = e.message; }
+    };
+  } catch (e) { $("lookupMsg").textContent = e.message; }
+};
+</script>
+</body>
+</html>

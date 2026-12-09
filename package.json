@@ -1,0 +1,7 @@
+{
+  "name": "rail-booking",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Simple request/response rail booking platform for Vercel"
+}
